@@ -1,21 +1,25 @@
 {
-  "update_url": "https://clients2.google.com/service/update2/crx",
-
   "name": "Native Virtual On-Screen Keyboard",
-  "description": "Native on-screen keyboard for touch/mobile/IoT/Raspberry Pi devices. It works on any website, including those built with React!",
-  "version": "1.2",
-  "permissions": ["tabs", "<all_urls>"],
+  "description": "Native on-screen keyboard for touch/mobile/IoT/Raspberry Pi devices. Works on any website, including React!",
+  "version": "1.3",
+  "manifest_version": 3,
+
+  "permissions": ["scripting", "tabs"],
+  "host_permissions": ["<all_urls>"],
+
   "background": {
-    "scripts": ["background.js"]
+    "service_worker": "background.js"
   },
-  "web_accessible_resources": ["keyboard.html", "style.css", "images/*"],
-  "content_scripts": [
+
+  "action": {
+  "default_popup": "popup.html",
+  "default_title": "Virtual Keyboard"
+},
+
+  "web_accessible_resources": [
     {
-      "matches": ["*://*/*"],
-      "js": ["jquery-2.2.4.min.js", "script.js"],
-      "run_at": "document_end",
-      "all_frames": true
+      "resources": ["keyboard.html", "style.css", "images/*"],
+      "matches": ["<all_urls>"]
     }
-  ],
-  "manifest_version": 2
+  ]
 }
