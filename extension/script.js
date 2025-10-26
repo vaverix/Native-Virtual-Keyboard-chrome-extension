@@ -1,253 +1,244 @@
-(function () {
-  var keyboard;
-  var input;
-  var inputList;
-  var currentKey;
-  var currentTooltip;
-  var currentKeyboard;
-  var shiftOption = 1;
-  var timerId;
+(() => {
+  let keyboard;
+  let input;
+  let inputList = [];
+  let currentKey;
+  let currentTooltip;
+  let currentKeyboard;
+  let shiftOption = 1;
+  let timerId;
 
-  function setup() {
-    var baseUrl = "";
-    if (chrome && chrome.extension && chrome.extension.getURL) {
-      baseUrl = chrome.extension.getURL("");
+  async function setup() {
+    let baseUrl = "";
+    if (chrome?.runtime?.getURL) {
+      baseUrl = chrome.runtime.getURL("");
     }
-    $.get(baseUrl + "style.css", function (data) {
-      $("head").append('<style type="text/css">' + data + "</style>");
+
+    // Load CSS dynamically
+    const cssText = await fetch(baseUrl + "style.css").then(r => r.text());
+    const styleEl = document.createElement("style");
+    styleEl.textContent = cssText;
+    document.head.appendChild(styleEl);
+
+    // Load keyboard HTML
+    const htmlText = await fetch(baseUrl + "keyboard.html").then(r => r.text());
+    const parser = new DOMParser();
+    const htmlDoc = parser.parseFromString(htmlText, "text/html");
+    keyboard = htmlDoc.body.firstElementChild;
+
+    // Fix image paths
+    keyboard.querySelectorAll("img").forEach(img => {
+      img.src = baseUrl + img.getAttribute("src");
     });
-    $.get(baseUrl + "keyboard.html", function (data) {
-      keyboard = $(data)
-        .mousedown(onMouseDown)
-        .mouseup(onMouseUp)
-        .mousemove(onMouseMove);
-      hideKeyboard();
-      setKeyboard(1);
-      $("img", keyboard).each(function () {
-        $(this).attr("src", baseUrl + $(this).attr("src"));
-      });
-      $("body")
-        .on(
-          "focus",
-          "input[type=text], textarea, input[type=password], input:not([type])",
-          onFocus
-        )
-        .on(
-          "blur",
-          "input[type=text], textarea, input[type=password], input:not([type])",
-          onBlur
-        );
-      inputList = $(
+
+    // Bind events
+    keyboard.addEventListener("mousedown", onMouseDown);
+    keyboard.addEventListener("mouseup", onMouseUp);
+    keyboard.addEventListener("mousemove", onMouseMove);
+
+    hideKeyboard();
+    setKeyboard(1);
+
+    // Add to body
+    document.body.appendChild(keyboard);
+
+    // Watch for focus/blur on inputs
+    document.addEventListener("focusin", onFocus);
+    document.addEventListener("focusout", onBlur);
+
+    inputList = Array.from(
+      document.querySelectorAll(
         "input[type=text], textarea, input[type=password], input:not([type])"
-      );
-      keyboard.appendTo("body");
-    });
+      )
+    );
   }
 
   function onFocus(e) {
-    input = this;
-    $(input).bind("input.tr", function (e2) {
-      $("#tk-inputtext").html($(input).val());
-    });
+    if (!e.target.matches("input[type=text], textarea, input[type=password], input:not([type])"))
+      return;
+
+    input = e.target;
+    input.addEventListener("input", onInputChange);
     updateEnterOption();
     showKeyboard();
   }
 
   function onBlur(e) {
-    $(input).unbind("input.tr");
+    if (input) input.removeEventListener("input", onInputChange);
     input = null;
     hideKeyboard();
   }
 
+  function onInputChange() {
+    const tkInput = document.getElementById("tk-inputtext");
+    if (tkInput) tkInput.textContent = input.value;
+  }
+
   function showKeyboard() {
     setKeyboard(1);
-    keyboard.show();
-    $("#booklet").css({ "padding-bottom": keyboard.outerHeight() + "px" });
-    $("#booklet  #dialog_buttons").css({
-      bottom: keyboard.outerHeight() + "px",
-    });
+    keyboard.style.display = "block";
+    const kbHeight = keyboard.offsetHeight;
+    const booklet = document.getElementById("booklet");
+    const dialogButtons = document.querySelector("#booklet #dialog_buttons");
+    if (booklet) booklet.style.paddingBottom = kbHeight + "px";
+    if (dialogButtons) dialogButtons.style.bottom = kbHeight + "px";
   }
 
   function hideKeyboard() {
-    keyboard.hide();
-    $("#booklet").css({ "padding-bottom": "0px" });
-    $("#booklet  #dialog_buttons").css({ bottom: "0px" });
+    if (keyboard) keyboard.style.display = "none";
+    const booklet = document.getElementById("booklet");
+    const dialogButtons = document.querySelector("#booklet #dialog_buttons");
+    if (booklet) booklet.style.paddingBottom = "0px";
+    if (dialogButtons) dialogButtons.style.bottom = "0px";
   }
 
   function onMouseDown(e) {
     e.preventDefault();
-    setCurrentKey($(e.target));
+    setCurrentKey(e.target.closest("[data-key]"));
     clearTimeout(timerId);
     timerId = setTimeout(showTooltip, 500);
   }
 
-  function onMouseUp(e) {
+  function onMouseUp() {
     processKey();
     setCurrentKey(null);
     hideTooltip();
   }
 
   function onMouseMove(e) {
-    if (currentTooltip) {
-      updateTooltip(e.pageX);
-    }
+    if (currentTooltip) updateTooltip(e.pageX);
   }
 
   function showTooltip() {
+    hideTooltip();
+    if (!currentKey) return;
+
+    currentTooltip = document.getElementById("tooltip_" + getKeyValue());
     if (currentTooltip) {
-      hideTooltip();
-    }
-    if (currentKey) {
-      currentTooltip = $("#tooltip_" + getKeyValue());
-      if (currentTooltip.length > 0) {
-        currentTooltip.show();
-        updateTooltip(currentKey.offset().left);
-      }
+      currentTooltip.style.display = "block";
+      updateTooltip(currentKey.getBoundingClientRect().left);
     }
   }
 
   function hideTooltip() {
-    if (currentTooltip) {
-      currentTooltip.hide();
-    }
+    if (currentTooltip) currentTooltip.style.display = "none";
     currentTooltip = null;
   }
 
   function updateTooltip(mouseX) {
-    var buttons = currentTooltip.children();
-    var index = 0;
-    for (var i = 0; i < buttons.length; i++) {
-      if (buttons.eq(i).offset().left < mouseX) {
-        index = i;
-      } else {
-        break;
-      }
+    if (!currentTooltip) return;
+    const buttons = Array.from(currentTooltip.children);
+    let index = 0;
+    for (let i = 0; i < buttons.length; i++) {
+      const rect = buttons[i].getBoundingClientRect();
+      if (rect.left < mouseX) index = i;
+      else break;
     }
-    setCurrentKey(buttons.eq(index));
+    setCurrentKey(buttons[index]);
   }
 
-  function setCurrentKey(_currentKey) {
-    if (currentKey) {
-      currentKey.removeClass("active");
-    }
-    currentKey = _currentKey;
-    if (currentKey) {
-      currentKey.addClass("active");
-    }
+  function setCurrentKey(newKey) {
+    if (currentKey) currentKey.classList.remove("active");
+    currentKey = newKey;
+    if (currentKey) currentKey.classList.add("active");
   }
 
   function getKeyValue() {
-    if (currentKey) {
-      return currentKey.attr("data-key");
-    }
-    return null;
+    return currentKey ? currentKey.getAttribute("data-key") : null;
   }
 
-  function setNativeValue(input, keyCode) {
-    var element = $(input).get(0);
-    element.dispatchEvent(new Event("change", { bubbles: true }));
-    element.dispatchEvent(new Event("input", { bubbles: true }));
-    element.dispatchEvent(
-      new Event("keydown", { keyCode: keyCode, which: keyCode })
-    );
+  function setNativeValue(inputEl, keyCode) {
+    inputEl.dispatchEvent(new Event("change", { bubbles: true }));
+    inputEl.dispatchEvent(new Event("input", { bubbles: true }));
+    inputEl.dispatchEvent(new KeyboardEvent("keydown", { keyCode, which: keyCode, bubbles: true }));
   }
 
   function processKey() {
-    var key = getKeyValue();
-    if (!key || !input) {
-      return;
-    }
+    const key = getKeyValue();
+    if (!key || !input) return;
+
     switch (key) {
       case "changeKeyboard":
-        setKeyboard(currentKey.attr("data-keyboardId"));
+        setKeyboard(currentKey.getAttribute("data-keyboardId"));
         break;
+
       case "shift":
         setShiftOption(shiftOption + 1);
         break;
+
       case "enter":
-        var index = inputList.index(input);
-        if (index == inputList.length - 1) {
-          $(input).closest("form").submit();
+        const index = inputList.indexOf(input);
+        if (index === inputList.length - 1) {
+          const form = input.closest("form");
+          if (form) form.submit();
         } else {
-          inputList.eq(index + 1).focus();
+          inputList[index + 1].focus();
         }
         setShiftOption(1);
         setNativeValue(input, 13);
         break;
+
       case "backspace":
-        var pos = input.selectionStart;
-        var posEnd = input.selectionEnd;
-        if (posEnd == pos) {
-          pos = pos - 1;
-        }
-        input.value = input.value.substr(0, pos) + input.value.substr(posEnd);
+        let pos = input.selectionStart;
+        let posEnd = input.selectionEnd;
+        if (posEnd === pos) pos -= 1;
+        input.value = input.value.slice(0, pos) + input.value.slice(posEnd);
         input.selectionStart = pos;
         input.selectionEnd = pos;
-        if (shiftOption == 2) {
-          setShiftOption(1);
-        }
+        if (shiftOption === 2) setShiftOption(1);
         setNativeValue(input, 8);
         break;
+
       default:
-        if (shiftOption > 1) {
-          key = key.toUpperCase();
-        }
-        var pos = input.selectionStart;
-        var posEnd = input.selectionEnd;
-        input.value =
-          input.value.substr(0, pos) + key + input.value.substr(posEnd);
-        input.selectionStart = pos + 1;
-        input.selectionEnd = pos + 1;
-        if (shiftOption == 2) {
-          setShiftOption(1);
-        }
-        setNativeValue(input, String(key).charCodeAt(0));
+        let ch = key;
+        if (shiftOption > 1) ch = ch.toUpperCase();
+        const start = input.selectionStart;
+        const end = input.selectionEnd;
+        input.value = input.value.slice(0, start) + ch + input.value.slice(end);
+        input.selectionStart = input.selectionEnd = start + 1;
+        if (shiftOption === 2) setShiftOption(1);
+        setNativeValue(input, ch.charCodeAt(0));
         break;
     }
   }
 
   function setKeyboard(keyboardId) {
-    if (currentKeyboard) {
-      currentKeyboard.hide();
-    }
-    currentKeyboard = $("#keyboard-" + keyboardId).show();
+    if (currentKeyboard) currentKeyboard.style.display = "none";
+    currentKeyboard = document.getElementById("keyboard-" + keyboardId);
+    if (currentKeyboard) currentKeyboard.style.display = "block";
     setShiftOption(1);
   }
 
-  function setShiftOption(_shiftOption) {
-    if (shiftOption == _shiftOption) {
-      return;
-    }
-    $(".shift").removeClass("option-" + shiftOption);
-    shiftOption = _shiftOption;
-    if (shiftOption > 3) {
-      shiftOption = 1;
-    }
-    $(".shift").addClass("option-" + shiftOption);
-    if (shiftOption > 1) {
-      $(".hasCaps").each(buttonToUpperCase);
-    } else {
-      $(".hasCaps").each(buttonToLowerCase);
-    }
+  function setShiftOption(newOption) {
+    if (shiftOption === newOption) return;
+    document.querySelectorAll(".shift").forEach(el => {
+      el.classList.remove("option-" + shiftOption);
+    });
+    shiftOption = newOption > 3 ? 1 : newOption;
+    document.querySelectorAll(".shift").forEach(el => {
+      el.classList.add("option-" + shiftOption);
+    });
+
+    const fn = shiftOption > 1 ? toUpperCase : toLowerCase;
+    document.querySelectorAll(".hasCaps").forEach(fn);
   }
 
-  function buttonToUpperCase() {
-    $(this).html($(this).html().toUpperCase());
+  function toUpperCase(el) {
+    el.textContent = el.textContent.toUpperCase();
   }
 
-  function buttonToLowerCase() {
-    $(this).html($(this).html().toLowerCase());
+  function toLowerCase(el) {
+    el.textContent = el.textContent.toLowerCase();
   }
 
   function updateEnterOption() {
-    if (input) {
-      var index = inputList.index(input);
-      if (index == inputList.length - 1) {
-        $(".enter").removeClass("option-1").addClass("option-2");
-      } else {
-        $(".enter").addClass("option-1").removeClass("option-2");
-      }
-    }
+    if (!input) return;
+    const index = inputList.indexOf(input);
+    document.querySelectorAll(".enter").forEach(el => {
+      el.classList.toggle("option-1", index !== inputList.length - 1);
+      el.classList.toggle("option-2", index === inputList.length - 1);
+    });
   }
+
   setup();
 })();
